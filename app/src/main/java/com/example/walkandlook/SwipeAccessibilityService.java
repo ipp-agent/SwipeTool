@@ -31,6 +31,8 @@ public class SwipeAccessibilityService extends AccessibilityService {
     private SwipeConfig mConfig;
     private boolean mRunning = false;
     private int mDoneCount = 0;
+    /** 本轮运行同时滑动的区域数：普通模式 1，平板分屏模式 2。用于计数换算。 */
+    private int mRegionCount = 1;
     private long mStartTime = 0L;
     /** 上一轮手势实际占用的时长（毫秒），用于计算循环间隔（录制序列时长不固定）。 */
     private long mLastGestureSpanMs = 0L;
@@ -61,9 +63,10 @@ public class SwipeAccessibilityService extends AccessibilityService {
                 return;
             }
 
-            mDoneCount++;
+            mDoneCount += mRegionCount;
             int loops = mConfig.loops;
-            if (loops > 0 && mDoneCount >= loops) {
+            // loops 指「每个区域」的次数；总目标 = loops × 区域数，分屏模式两侧各算一次。
+            if (loops > 0 && mDoneCount >= loops * mRegionCount) {
                 stop();
                 return;
             }
@@ -125,12 +128,12 @@ public class SwipeAccessibilityService extends AccessibilityService {
         return sInstance.mConfig.loops;
     }
 
-    /** 剩余次数；无限循环或未运行时返回 -1。 */
+    /** 剩余次数（所有区域合计）；无限循环或未运行时返回 -1。 */
     public static int getRemainingCount() {
         if (sInstance == null || sInstance.mConfig == null) return -1;
         int loops = sInstance.mConfig.loops;
         if (loops <= 0) return -1;
-        return Math.max(0, loops - sInstance.mDoneCount);
+        return Math.max(0, loops * sInstance.mRegionCount - sInstance.mDoneCount);
     }
 
     /** 启动滑动。 */
@@ -148,6 +151,8 @@ public class SwipeAccessibilityService extends AccessibilityService {
         stopInternal();
         mConfig = config;
         mDoneCount = 0;
+        // 平板分屏模式：同时滑动两个区域；录制序列回放时不分屏（按整屏回放）。
+        mRegionCount = (config.splitMode && !config.useRecorded) ? 2 : 1;
         mRunning = true;
         mStartTime = SystemClock.elapsedRealtime();
         mHandler.post(mSwipeRunnable);
@@ -179,10 +184,16 @@ public class SwipeAccessibilityService extends AccessibilityService {
         wm.getDefaultDisplay().getMetrics(dm);
 
         Random random = new Random();
-        SwipeTrajectory trajectory = SwipeTrajectory.generate(
-                c, dm.widthPixels, dm.heightPixels, dm.density, random);
         // 本次滑动的时长在「下限 ~ 上限」之间随机（相等时即固定）
         long duration = SwipeConfig.resolveDuration(c);
+
+        // 录制序列回放时不分屏（保持整屏回放行为），即使序列丢失回退到参数滑动也不拆分。
+        if (c.splitMode && !c.useRecorded) {
+            return swipeSplit(c, dm, random, duration);
+        }
+
+        SwipeTrajectory trajectory = SwipeTrajectory.generate(
+                c, dm.widthPixels, dm.heightPixels, dm.density, random);
 
         GestureDescription.Builder builder = new GestureDescription.Builder();
         if (c.roundTrip) {
@@ -200,6 +211,55 @@ public class SwipeAccessibilityService extends AccessibilityService {
         }
 
         return dispatchGesture(builder.build(), null, mHandler);
+    }
+
+    /**
+     * 平板分屏模式：把屏幕切成 2 个区域（横屏左右、竖屏上下），
+     * 在<strong>同一个</strong> {@link GestureDescription} 里给每个区域各加一笔 stroke，
+     * 一次 dispatchGesture 发出两根手指，保证两侧完全同步。起点 / 长度 / 弯曲等百分比
+     * 都在各自半区内解析（{@link SwipeTrajectory#generateInRegion}），互不越界。
+     */
+    private boolean swipeSplit(SwipeConfig c, DisplayMetrics dm, Random random, long duration) {
+        Region[] regions = splitRegions(dm);
+        GestureDescription.Builder builder = new GestureDescription.Builder();
+        for (Region r : regions) {
+            SwipeTrajectory t = SwipeTrajectory.generateInRegion(
+                    c, r.w, r.h, r.x, r.y, dm.density, random);
+            builder.addStroke(new GestureDescription.StrokeDescription(
+                    t.buildPath(random, false), 0, duration));
+            if (c.roundTrip) {
+                builder.addStroke(new GestureDescription.StrokeDescription(
+                        t.buildPath(random, true), duration + c.pauseMs, duration));
+            }
+        }
+        mLastGestureSpanMs = c.roundTrip ? duration * 2L + c.pauseMs : duration;
+        return dispatchGesture(builder.build(), null, mHandler);
+    }
+
+    /** 按屏幕方向切出两个半区：横屏左右、竖屏上下。用浮点切分，兼容奇数分辨率。 */
+    private static Region[] splitRegions(DisplayMetrics dm) {
+        float w = dm.widthPixels;
+        float h = dm.heightPixels;
+        if (w >= h) {
+            // 横屏：左右分屏
+            return new Region[]{
+                    new Region(0f, 0f, w / 2f, h),
+                    new Region(w / 2f, 0f, w - w / 2f, h)
+            };
+        }
+        // 竖屏：上下分屏
+        return new Region[]{
+                new Region(0f, 0f, w, h / 2f),
+                new Region(0f, h / 2f, w, h - h / 2f)
+        };
+    }
+
+    /** 一个滑动区域：左上角 (x, y)、宽 w、高 h，单位像素。 */
+    private static final class Region {
+        final float x, y, w, h;
+        Region(float x, float y, float w, float h) {
+            this.x = x; this.y = y; this.w = w; this.h = h;
+        }
     }
 
     /**

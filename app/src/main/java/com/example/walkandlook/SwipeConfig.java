@@ -69,6 +69,14 @@ public class SwipeConfig {
      */
     public int startDelaySec = 0;
 
+    /**
+     * 平板分屏模式：在大分辨率平板上同时滑动两个区域，一个手势发出两根手指：
+     * 横屏 → 左右分屏（两个区域各滑一次），竖屏 → 上下分屏。
+     * 起点 / 距离 / 弯曲等百分比都相对于「各自半区」解析，两侧同步执行。
+     * 开启「录制序列回放」时忽略此项，按整屏回放（保持原行为）。
+     */
+    public boolean splitMode = false;
+
     /** 返回 [min, max] 之间的随机浮点数。 */
     public static float rnd(float min, float max) {
         if (max <= min) return min;

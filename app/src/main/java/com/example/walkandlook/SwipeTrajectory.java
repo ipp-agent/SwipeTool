@@ -47,44 +47,60 @@ final class SwipeTrajectory {
         this.maxY = maxY;
     }
 
-    /** 按配置随机生成一条本次滑动的起终点与轨迹参数。 */
+    /** 按配置随机生成一条本次滑动的起终点与轨迹参数（整屏，区域左上角为屏幕原点）。 */
     static SwipeTrajectory generate(SwipeConfig c, float width, float height,
                                     float density, Random random) {
-        float strength = clamp(c.jitterPercent / 100f, 0f, 1f);
-        float minSide = Math.min(width, height);
+        return generateInRegion(c, width, height, 0f, 0f, density, random);
+    }
 
-        // 起点在「下限 ~ 上限」区间内随机（屏宽 / 屏高百分比）；
+    /**
+     * 按配置在指定区域内随机生成一条轨迹：
+     * 起点 / 距离 / 弯曲等百分比都相对于该区域（左上角 (offsetX, offsetY)，
+     * 宽 regionW、高 regionH）解析，起终点与轨迹摆动都被钳在区域内，
+     * 这样分屏模式下两个半区各自独立计算，互不越界。
+     */
+    static SwipeTrajectory generateInRegion(SwipeConfig c, float regionW, float regionH,
+                                            float offsetX, float offsetY,
+                                            float density, Random random) {
+        float strength = clamp(c.jitterPercent / 100f, 0f, 1f);
+        float minSide = Math.min(regionW, regionH);
+        float minX = offsetX + 1f;
+        float minY = offsetY + 1f;
+        float maxX = offsetX + regionW - 1f;
+        float maxY = offsetY + regionH - 1f;
+
+        // 起点在「下限 ~ 上限」区间内随机（区域宽 / 高百分比）；
         // 再叠加抖动带来的微偏移，让固定区间时也有轻微浮动。
-        float sx = width * (SwipeConfig.resolveStartX(c) / 100f);
-        float sy = height * (SwipeConfig.resolveStartY(c) / 100f);
+        float sx = offsetX + regionW * (SwipeConfig.resolveStartX(c) / 100f);
+        float sy = offsetY + regionH * (SwipeConfig.resolveStartY(c) / 100f);
         if (strength > 0f) {
             sx += signed(random) * strength * minSide * START_SHIFT_RATIO;
             sy += signed(random) * strength * minSide * START_SHIFT_RATIO;
         }
-        sx = clamp(sx, 1f, width - 1f);
-        sy = clamp(sy, 1f, height - 1f);
+        sx = clamp(sx, minX, maxX);
+        sy = clamp(sy, minY, maxY);
 
-        // 长度按「屏高百分比」换算成像素，与屏幕大小成正比，不同手机体感一致。
-        float distancePx = SwipeConfig.resolveDistancePercent(c) / 100f * height;
+        // 长度按「区域高度百分比」换算成像素，与区域大小成正比，分屏两侧体感一致。
+        float distancePx = SwipeConfig.resolveDistancePercent(c) / 100f * regionH;
 
         float angle = c.angle;
         if (strength > 0f) {
             angle += signed(random) * strength * ANGLE_SHIFT_DEG;
         }
         double rad = Math.toRadians(angle);
-        float ex = clamp(sx + (float) (Math.cos(rad) * distancePx), 1f, width - 1f);
-        float ey = clamp(sy + (float) (Math.sin(rad) * distancePx), 1f, height - 1f);
+        float ex = clamp(sx + (float) (Math.cos(rad) * distancePx), minX, maxX);
+        float ey = clamp(sy + (float) (Math.sin(rad) * distancePx), minY, maxY);
 
-        // 弯曲幅度按「屏高百分比」换算成像素，与屏幕大小成正比。
-        float curve = c.curvePercent / 100f * height;
+        // 弯曲幅度按「区域高度百分比」换算成像素，与区域大小成正比。
+        float curve = c.curvePercent / 100f * regionH;
         if (strength > 0f) {
-            curve += signed(random) * strength * CURVE_RANDOM_RATIO * height;
+            curve += signed(random) * strength * CURVE_RANDOM_RATIO * regionH;
         }
         float length = (float) Math.hypot(ex - sx, ey - sy);
         float wobble = strength * length * WOBBLE_RATIO;
 
         return new SwipeTrajectory(sx, sy, ex, ey, curve, wobble,
-                1f, 1f, width - 1f, height - 1f);
+                minX, minY, maxX, maxY);
     }
 
     /** 生成去程（reverse=false）或回程（reverse=true）的路径。 */

@@ -29,6 +29,7 @@ public class SwipePreviewView extends View {
     private float distMinPercent = 30f, distMaxPercent = 50f;
     private float curvePercent = 0f;
     private boolean roundTrip = false;
+    private boolean splitMode = false;
     private float jitterPercent = SwipeConfig.DEFAULT_JITTER;
 
     private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -89,7 +90,7 @@ public class SwipePreviewView extends View {
     /** 更新预览参数（距离 / 弯曲均为屏高百分比）并触发重绘。 */
     public void update(float xMin, float xMax, float yMin, float yMax, float ang,
                        float distMin, float distMax, float curve,
-                       boolean rt, float jitter) {
+                       boolean rt, float jitter, boolean split) {
         xMinPercent = clamp(xMin, 0f, 100f);
         xMaxPercent = clamp(xMax, 0f, 100f);
         yMinPercent = clamp(yMin, 0f, 100f);
@@ -102,6 +103,7 @@ public class SwipePreviewView extends View {
         distMaxPercent = Math.max(distMinPercent, distMax);
         curvePercent = clamp(curve, -100f, 100f);
         roundTrip = rt;
+        splitMode = split;
         jitterPercent = clamp(jitter, 0f, 100f);
         invalidate();
     }
@@ -147,6 +149,27 @@ public class SwipePreviewView extends View {
         canvas.drawRoundRect(sLeft + sw / 2f - earW / 2f, sTop + 5f * mDensity,
                 sLeft + sw / 2f + earW / 2f, sTop + 8f * mDensity,
                 3f * mDensity, 3f * mDensity, mPaint);
+
+        // 平板分屏模式：在预览中间画一条分隔线（横屏竖线 / 竖屏横线）+ 中央拖拽手柄，
+        // 方向与真实屏幕一致（预览严格按本机分辨率比例渲染）。
+        if (splitMode) {
+            boolean landscape = sw >= sh;
+            mPaint.setStyle(Paint.Style.FILL);
+            mPaint.setColor(0xFF90A4AE);
+            if (landscape) {
+                float cx = sLeft + sw / 2f;
+                canvas.drawRect(cx - 1.5f * mDensity, sTop, cx + 1.5f * mDensity, sBottom, mPaint);
+                float hh = sh * 0.12f, hw = 4f * mDensity;
+                canvas.drawRoundRect(cx - hw, sTop + sh / 2f - hh / 2f,
+                        cx + hw, sTop + sh / 2f + hh / 2f, hw, hw, mPaint);
+            } else {
+                float cy = sTop + sh / 2f;
+                canvas.drawRect(sLeft, cy - 1.5f * mDensity, sRight, cy + 1.5f * mDensity, mPaint);
+                float hw = sw * 0.12f, hh = 4f * mDensity;
+                canvas.drawRoundRect(sLeft + sw / 2f - hw, cy - hh,
+                        sLeft + sw / 2f + hw, cy + hh, hh, hh, mPaint);
+            }
+        }
 
         // 起点区间：用半透明红色矩形标出「起点会落在这个范围」
         float zLeft = sLeft + sw * (xMinPercent / 100f);

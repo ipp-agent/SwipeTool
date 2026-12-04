@@ -76,6 +76,7 @@ public final class SwipeConfigStore {
                 .putString(p + "recordedId", c.recordedId)
                 .putString(p + "recordedName", c.recordedName)
                 .putInt(p + "startDelaySec", c.startDelaySec)
+                .putBoolean(p + "splitMode", c.splitMode)
                 .putInt(p + KEY_VERSION, CONFIG_VERSION)
                 .apply();
     }
@@ -162,6 +163,7 @@ public final class SwipeConfigStore {
         c.recordedId = sp.getString(p + "recordedId", c.recordedId);
         c.recordedName = sp.getString(p + "recordedName", c.recordedName);
         c.startDelaySec = sp.getInt(p + "startDelaySec", c.startDelaySec);
+        c.splitMode = sp.getBoolean(p + "splitMode", c.splitMode);
 
         // 旧版本默认不抖动，升级后给一个明显可见的默认随机强度
         boolean savedByNewFormat = sp.contains(p + "distanceMinPercent");

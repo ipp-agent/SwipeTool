@@ -42,7 +42,7 @@ public class MainActivity extends Activity {
     private EditText etXMin, etXMax, etYMin, etYMax, etAngle, etDistMin, etDistMax,
             etDurationMin, etDurationMax, etInterval, etIntervalMin, etIntervalMax,
             etLoops, etPause, etCurve, etMaxDur, etJitter, etStartDelay;
-    private CheckBox cbRoundTrip, cbIntervalRandom, cbUseRecorded;
+    private CheckBox cbRoundTrip, cbIntervalRandom, cbUseRecorded, cbSplitMode;
     private Button btnStart, btnStop;
     private TextView tvStatus, tvRecorded;
     private SwipePreviewView mPreview;
@@ -89,6 +89,7 @@ public class MainActivity extends Activity {
     private static final String INFO_JITTER = "拟人化随机强度（百分比）。0 = 关闭方向 / 弯曲 / 摆动的随机；起点与长度仍会在各自的「下限 ~ 上限」之间随机（上下限相等时才固定）。数值越大，连续操作看起来越像真人手指。";
     private static final String INFO_RECORDED = "开启后不再按上面的参数生成滑动，而是原样回放你录制的轨迹（可包含多笔）。录制会保留真实的采样点与时间，因此能重现人手滑动时的抖动和弯曲。";
     private static final String INFO_START_DELAY = "点「开始滑动 / 试放」后等待的秒数，方便你切到目标应用再开始。0 = 立即开始。仅主界面按钮生效，点悬浮球不延迟。";
+    private static final String INFO_SPLIT = "平板分屏模式：在大屏设备上同时滑动两个半区，一个手势发出两根手指。横屏 → 左右分屏，竖屏 → 上下分屏。起点 / 距离 / 弯曲等百分比都相对于各自半区解析，两侧完全同步。循环次数指「每个半区」的次数（总次数 = 循环次数 × 2）。开启「录制序列回放」时此项不生效，仍按整屏回放。";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -360,6 +361,27 @@ public class MainActivity extends Activity {
         tvStatus.setTextSize(15f);
         tvStatus.setPadding(0, dp(8), 0, dp(8));
         ll.addView(tvStatus);
+
+        addSection(ll, "平板分屏模式");
+        LinearLayout splitRow = new LinearLayout(this);
+        splitRow.setOrientation(LinearLayout.HORIZONTAL);
+        splitRow.setGravity(Gravity.CENTER_VERTICAL);
+        cbSplitMode = new CheckBox(this);
+        cbSplitMode.setText("平板分屏模式（横屏左右 / 竖屏上下，同时滑动两个半区）");
+        cbSplitMode.setOnCheckedChangeListener((b, checked) -> refreshPreview());
+        splitRow.addView(cbSplitMode, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        splitRow.addView(makeInfoIcon(INFO_SPLIT), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        ll.addView(splitRow);
+        TextView splitHint = new TextView(this);
+        splitHint.setText("开启后一个手势会同时发出两根手指，在屏幕两个半区各滑一次：横屏左右分屏、竖屏上下分屏。"
+                + "起点 / 距离 / 弯曲等百分比都相对于各自半区，两侧完全同步。循环次数按「每个半区」计，总次数 = 循环次数 × 2。"
+                + "需先在系统里开启分屏 / 多窗口，让两个应用各占一半屏幕。");
+        splitHint.setTextSize(12f);
+        splitHint.setTextColor(0xFF777777);
+        splitHint.setPadding(0, dp(2), 0, dp(8));
+        ll.addView(splitHint);
 
         addSection(ll, "启动");
         etStartDelay = addField(ll, "启动延迟 · 0–60 秒（切到目标应用再开始；悬浮球不延迟）",
@@ -823,6 +845,7 @@ public class MainActivity extends Activity {
         c.useRecorded = cbUseRecorded != null && cbUseRecorded.isChecked();
         c.recordedId = mRecordedId;
         c.recordedName = mRecordedName;
+        c.splitMode = cbSplitMode != null && cbSplitMode.isChecked();
         return c;
     }
 
@@ -889,6 +912,7 @@ public class MainActivity extends Activity {
         mRecordedName = c.recordedName == null ? "" : c.recordedName;
         mApplyingConfig = true;
         cbUseRecorded.setChecked(c.useRecorded);
+        if (cbSplitMode != null) cbSplitMode.setChecked(c.splitMode);
         mApplyingConfig = false;
         updateRecordedLabel();
         refreshConditionalFields();
@@ -1070,7 +1094,8 @@ public class MainActivity extends Activity {
         float curve = parseFloat(etCurve, 0f);
         float jitter = parseFloat(etJitter, SwipeConfig.DEFAULT_JITTER);
         mPreview.update(xMin, xMax, yMin, yMax, ang, dMin, dMax, curve,
-                cbRoundTrip.isChecked(), jitter);
+                cbRoundTrip.isChecked(), jitter,
+                cbSplitMode != null && cbSplitMode.isChecked());
     }
 
     /** 根据复选框状态折叠/展开依赖的分组，并刷新相关输入框可用性。 */
