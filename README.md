@@ -2,7 +2,7 @@
 
 一个轻量的 Android 手势工具：通过**无障碍服务**在屏幕上执行**方向、起点、长度、速度、轨迹、节奏**均可调的滑动操作。纯触摸事件模拟，不读取屏幕内容、不联网、不上传任何数据，也不针对任何具体 App。
 
-![Build APK](https://github.com/ippceo/SwipeTool/actions/workflows/build.yml/badge.svg)
+![Build APK](https://github.com/ipp-agent/SwipeTool/actions/workflows/build.yml/badge.svg)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84)
 ![Version](https://img.shields.io/badge/version-1.10.0-blue)
 
@@ -13,7 +13,7 @@
 
 ## 快速开始
 
-1. **安装**：从 [Releases](https://github.com/ippceo/SwipeTool/releases) 下载最新的 `SwipeTool-<版本号>.apk` 安装（允许「未知来源安装」）。
+1. **安装**：从 [Releases](https://github.com/ipp-agent/SwipeTool/releases) 下载最新的 `SwipeTool-<版本号>.apk` 安装（允许「未知来源安装」）。
 2. **授权**：打开 App → 底部「执行」Tab → 点「开启无障碍权限」→ 在系统设置中打开「走着瞧」开关。
 3. **设置参数**：底部「参数」Tab 调整起点、距离、时长等（每个分组都带快捷按钮），上方是按本机分辨率等比渲染的竖屏预览。
 4. **开始**：在「执行」Tab 可设「启动延迟」（秒），点「开始滑动」会自动拉起悬浮球；趁延迟切到目标应用，滑动会在当前屏幕执行。停止时点悬浮球 / 通知栏，或回到 App 点「停止」。
@@ -116,8 +116,8 @@
 
 ## 安装
 
-- **推荐**：从 [Releases](https://github.com/ippceo/SwipeTool/releases) 下载最新的 `SwipeTool-<版本号>.apk` 直接安装。
-- 也可从 [Actions](https://github.com/ippceo/SwipeTool/actions) 下载构建产物（debug / release APK）。
+- **推荐**：从 [Releases](https://github.com/ipp-agent/SwipeTool/releases) 下载最新的 `SwipeTool-<版本号>.apk` 直接安装。
+- 也可从 [Actions](https://github.com/ipp-agent/SwipeTool/actions) 下载构建产物（debug / release APK）。
 - 均为统一的固定密钥签名（release 使用项目专用签名密钥），**同一签名**，版本之间可直接覆盖升级，不需要卸载。
 - 系统要求：Android 7.0（API 24）及以上。
 
@@ -213,7 +213,7 @@ A：新版本距离按屏高百分比计算，1.8.0 升级会自动把旧 dp 值
 需自备 Android Studio，或 JDK 17 + Android SDK 34 + Gradle 8.7：
 
 ```bash
-git clone https://github.com/ippceo/SwipeTool.git
+git clone https://github.com/ipp-agent/SwipeTool.git
 cd SwipeTool
 # 用 Android Studio 打开，或：
 gradle assembleDebug
