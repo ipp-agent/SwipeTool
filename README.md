@@ -201,7 +201,7 @@ A：新版本距离按屏高百分比计算，1.8.0 升级会自动把旧 dp 值
 本项目通过 GitHub Actions 在云端编译，本地**不需要**安装 Android Studio / JDK / Gradle。
 
 - 工作流：`.github/workflows/build.yml`
-- 触发：向 `master` / `main` 分支 push，推送 `v*` tag，或在 Actions 页面手动 `Run workflow`
+- 触发：向 `main` 分支 push，推送 `v*` tag，或在 Actions 页面手动 `Run workflow`
 - 产物：Actions artifact 为 `SwipeTool-<版本号>-debug.apk` 与 `SwipeTool-<版本号>.apk`
 - 发布：**推送 `v*` tag** 时自动创建 GitHub Release，附件名为 `SwipeTool-<版本号>.apk`
 - 签名：release 使用固定签名密钥。CI 通过 GitHub Secrets（`KEYSTORE_BASE64` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD`）注入；未配置时回退 debug 签名（版本间签名会不一致，仅供本地调试）
