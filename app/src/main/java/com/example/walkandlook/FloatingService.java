@@ -36,6 +36,8 @@ import android.widget.Toast;
  */
 public class FloatingService extends Service {
 
+    private static FloatingService sInstance;
+
     public static final String ACTION_START = "com.example.walkandlook.FLOAT_START";
     public static final String ACTION_STOP = "com.example.walkandlook.FLOAT_STOP";
     public static final String ACTION_TOGGLE = "com.example.walkandlook.FLOAT_TOGGLE";
@@ -54,6 +56,7 @@ public class FloatingService extends Service {
     private TextView mBadge;          // 底部小角标：剩余次数 / 已完成次数
     private WindowManager.LayoutParams mParams;
     private boolean mRunning = false;
+    private boolean mTouchThrough = false;
     private ValueAnimator mEdgeAnimator;
 
     /** 定时同步无障碍服务的真实运行状态（主界面也可能直接启动滑动）。 */
@@ -98,6 +101,18 @@ public class FloatingService extends Service {
         return sRunning;
     }
 
+    /** 自动手势执行期间让触摸穿过悬浮球，避免覆盖层截走滑动起点。 */
+    public static void setGestureInProgress(boolean inProgress) {
+        FloatingService service = sInstance;
+        if (service != null) service.setBallTouchThrough(inProgress);
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        sInstance = this;
+    }
+
     @Override
     public IBinder onBind(Intent intent) {
         return null;
@@ -132,6 +147,7 @@ public class FloatingService extends Service {
 
     @Override
     public void onDestroy() {
+        if (sInstance == this) sInstance = null;
         sRunning = false;
         stopUiSync();
         stopSwipe();
@@ -285,6 +301,17 @@ public class FloatingService extends Service {
             mWindowManager.updateViewLayout(mBall, mParams);
         } catch (Throwable ignored) {
         }
+    }
+
+    private void setBallTouchThrough(boolean touchThrough) {
+        if (mParams == null || mTouchThrough == touchThrough) return;
+        mTouchThrough = touchThrough;
+        if (touchThrough) {
+            mParams.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        } else {
+            mParams.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        }
+        updateBallLayout();
     }
 
     /**

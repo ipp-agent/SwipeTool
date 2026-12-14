@@ -26,6 +26,7 @@ public class SwipeAccessibilityService extends AccessibilityService {
 
     /** 静态实例，供 Activity 直接调用（同进程内）。 */
     private static SwipeAccessibilityService sInstance;
+    private static volatile String sServiceIssue = "";
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private SwipeConfig mConfig;
@@ -36,6 +37,8 @@ public class SwipeAccessibilityService extends AccessibilityService {
     private long mStartTime = 0L;
     /** 上一轮手势实际占用的时长（毫秒），用于计算循环间隔（录制序列时长不固定）。 */
     private long mLastGestureSpanMs = 0L;
+    private int mActiveGestures = 0;
+    private boolean mCycleCounted = false;
     /** 已调度但尚未执行的录制批次，停止时需要一并取消。 */
     private final List<Runnable> mPendingBatches = new ArrayList<>();
 
@@ -56,6 +59,7 @@ public class SwipeAccessibilityService extends AccessibilityService {
                 return;
             }
 
+            mCycleCounted = false;
             boolean dispatched = swipeOnce(mConfig);
             if (!dispatched) {
                 // 手势发送失败（例如屏幕不可交互），稍后重试
@@ -64,6 +68,7 @@ public class SwipeAccessibilityService extends AccessibilityService {
             }
 
             mDoneCount += mRegionCount;
+            mCycleCounted = true;
             int loops = mConfig.loops;
             // loops 指「每个区域」的次数；总目标 = loops × 区域数，分屏模式两侧各算一次。
             if (loops > 0 && mDoneCount >= loops * mRegionCount) {
@@ -88,6 +93,7 @@ public class SwipeAccessibilityService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         sInstance = this;
+        sServiceIssue = "";
     }
 
     @Override
@@ -97,19 +103,39 @@ public class SwipeAccessibilityService extends AccessibilityService {
 
     @Override
     public void onInterrupt() {
-        stop();
+        sServiceIssue = "系统中断了无障碍服务，请检查系统设置后重新开启";
+        mActiveGestures = 0;
+        FloatingService.setGestureInProgress(false);
+        stopInternal();
+    }
+
+    @Override
+    public boolean onUnbind(android.content.Intent intent) {
+        stopInternal();
+        if (sInstance == this) sInstance = null;
+        sServiceIssue = "无障碍服务已断开，请回到系统设置重新开启";
+        mActiveGestures = 0;
+        FloatingService.setGestureInProgress(false);
+        return super.onUnbind(intent);
     }
 
     @Override
     public void onDestroy() {
-        stop();
-        sInstance = null;
+        stopInternal();
+        if (sInstance == this) sInstance = null;
+        mActiveGestures = 0;
+        FloatingService.setGestureInProgress(false);
         super.onDestroy();
     }
 
     /** 服务是否已连接到系统。 */
     public static boolean isConnected() {
         return sInstance != null;
+    }
+
+    /** 最近一次服务或手势中断原因，供主界面区分「未连接」与「已中断」。 */
+    public static String getServiceIssue() {
+        return sServiceIssue;
     }
 
     /** 当前是否正在滑动。 */
@@ -149,8 +175,10 @@ public class SwipeAccessibilityService extends AccessibilityService {
 
     private void startInternal(SwipeConfig config) {
         stopInternal();
+        sServiceIssue = "";
         mConfig = config;
         mDoneCount = 0;
+        mCycleCounted = false;
         // 平板分屏模式：同时滑动两个区域；录制序列回放时不分屏（按整屏回放）。
         mRegionCount = (config.splitMode && !config.useRecorded) ? 2 : 1;
         mRunning = true;
@@ -162,6 +190,42 @@ public class SwipeAccessibilityService extends AccessibilityService {
         mRunning = false;
         mHandler.removeCallbacks(mSwipeRunnable);
         clearPendingBatches();
+    }
+
+    private boolean dispatchGestureTracked(GestureDescription gesture) {
+        mActiveGestures++;
+        FloatingService.setGestureInProgress(true);
+        boolean accepted = dispatchGesture(gesture, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription completedGesture) {
+                finishGesture(false);
+            }
+
+            @Override
+            public void onCancelled(GestureDescription cancelledGesture) {
+                finishGesture(true);
+            }
+        }, mHandler);
+        if (!accepted) {
+            mActiveGestures = Math.max(0, mActiveGestures - 1);
+            FloatingService.setGestureInProgress(mActiveGestures > 0);
+            sServiceIssue = "系统暂未接受滑动手势，正在重试";
+        }
+        return accepted;
+    }
+
+    private void finishGesture(boolean cancelled) {
+        boolean wasActive = mActiveGestures > 0;
+        mActiveGestures = Math.max(0, mActiveGestures - 1);
+        FloatingService.setGestureInProgress(mActiveGestures > 0);
+        if (!cancelled || !wasActive) return;
+
+        sServiceIssue = "系统取消了滑动手势，本轮已停止";
+        if (mCycleCounted) {
+            mDoneCount = Math.max(0, mDoneCount - mRegionCount);
+            mCycleCounted = false;
+        }
+        stopInternal();
     }
 
     /**
@@ -210,7 +274,7 @@ public class SwipeAccessibilityService extends AccessibilityService {
             mLastGestureSpanMs = duration;
         }
 
-        return dispatchGesture(builder.build(), null, mHandler);
+        return dispatchGestureTracked(builder.build());
     }
 
     /**
@@ -233,7 +297,7 @@ public class SwipeAccessibilityService extends AccessibilityService {
             }
         }
         mLastGestureSpanMs = c.roundTrip ? duration * 2L + c.pauseMs : duration;
-        return dispatchGesture(builder.build(), null, mHandler);
+        return dispatchGestureTracked(builder.build());
     }
 
     /** 按屏幕方向切出两个半区：横屏左右、竖屏上下。用浮点切分，兼容奇数分辨率。 */
@@ -317,9 +381,18 @@ public class SwipeAccessibilityService extends AccessibilityService {
             final GestureDescription gesture = builder.build();
             long delay = Math.max(0L, batchStart);
             if (delay == 0L) {
-                dispatchGesture(gesture, null, mHandler);
+                if (!dispatchGestureTracked(gesture)) return false;
             } else {
-                Runnable batch = () -> dispatchGesture(gesture, null, mHandler);
+                Runnable batch = () -> {
+                    if (mRunning && !dispatchGestureTracked(gesture)) {
+                        sServiceIssue = "系统未接受录制序列中的一笔滑动，本轮已停止";
+                        if (mCycleCounted) {
+                            mDoneCount = Math.max(0, mDoneCount - mRegionCount);
+                            mCycleCounted = false;
+                        }
+                        stopInternal();
+                    }
+                };
                 mPendingBatches.add(batch);
                 mHandler.postDelayed(batch, delay);
             }
