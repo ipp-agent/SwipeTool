@@ -340,7 +340,7 @@ public class MainActivity extends Activity {
         addTitle(ll, "执行控制");
         TextView hint = new TextView(this);
         hint.setText("基于无障碍服务发送标准触摸手势。点「开始滑动」会自动拉起悬浮球，"
-                + "方便切到目标应用后随时停止。");
+                + "方便切到目标应用。自动滑动期间悬浮球触摸穿透，请用通知栏停止。");
         hint.setTextSize(13f);
         hint.setTextColor(0xFF555555);
         hint.setPadding(0, 0, 0, dp(8));
@@ -405,7 +405,7 @@ public class MainActivity extends Activity {
 
         TextView foot = new TextView(this);
         foot.setText("提示：开始后可切到任意 App，滑动会在当前屏幕上执行。"
-                + "可用悬浮球、通知栏或回到此处停止。");
+                + "自动滑动期间请用通知栏停止；间歇期间也可点悬浮球，或回到此处停止。");
         foot.setTextSize(13f);
         foot.setTextColor(0xFF777777);
         foot.setPadding(0, dp(12), 0, 0);
@@ -654,18 +654,26 @@ public class MainActivity extends Activity {
         boolean perm = isAccessibilityEnabled();
         boolean connected = SwipeAccessibilityService.isConnected();
         boolean running = SwipeAccessibilityService.isRunning();
+        String serviceIssue = SwipeAccessibilityService.getServiceIssue();
         if (!perm) {
             status = "状态：✗ 无障碍权限未开启";
             canStart = false;
             canStop = false;
         } else if (!connected) {
-            status = "状态：权限已开启，服务未连接（可尝试重启 App）";
+            status = serviceIssue.isEmpty()
+                    ? "状态：权限已开启，服务未连接（请检查系统无障碍设置）"
+                    : "状态：无障碍服务已断开 · " + serviceIssue;
             canStart = false;
             canStop = false;
         } else if (running) {
-            status = "状态：● 正在滑动，已完成 " + SwipeAccessibilityService.getDoneCount() + " 次";
+            status = "状态：● 正在滑动，已完成 " + SwipeAccessibilityService.getDoneCount() + " 次"
+                    + (serviceIssue.isEmpty() ? "" : " · " + serviceIssue);
             canStart = false;
             canStop = true;
+        } else if (!serviceIssue.isEmpty()) {
+            status = "状态：上次运行已中断 · " + serviceIssue;
+            canStart = true;
+            canStop = false;
         } else {
             status = "状态：✓ 就绪，可以开始";
             canStart = true;
