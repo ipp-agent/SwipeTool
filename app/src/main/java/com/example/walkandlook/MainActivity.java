@@ -2,8 +2,11 @@ package com.example.walkandlook;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -18,6 +21,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
@@ -37,6 +41,7 @@ import android.widget.Toast;
  */
 public class MainActivity extends Activity {
 
+    private static final String TAG = "MainActivity";
     private static final int REQ_RECORD = 1002;
 
     private EditText etXMin, etXMax, etYMin, etYMax, etAngle, etDistMin, etDistMax,
@@ -94,12 +99,23 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        SwipeLog.install(this);
+        SwipeLog.i(TAG, "App 启动 version=" + appVersion() + " 设备=" + Build.MANUFACTURER + " "
+                + Build.MODEL + " Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
         // 不自动弹输入法：窗口级别强制隐藏，切回 App 也不会弹出键盘
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         setContentView(buildUi());
         // 打开界面时显示「上一次保存」的参数，未保存的修改不会被带进来
         applyConfigToUi(SwipeConfigStore.load(this));
         refreshStatus();
+    }
+
+    private String appVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable t) {
+            return "?";
+        }
     }
 
     @Override
@@ -362,6 +378,11 @@ public class MainActivity extends Activity {
         tvStatus.setPadding(0, dp(8), 0, dp(8));
         ll.addView(tvStatus);
 
+        Button btnLog = new Button(this);
+        btnLog.setText("查看运行日志（排查断连 / 中断）");
+        btnLog.setOnClickListener(v -> showLogDialog());
+        ll.addView(btnLog, fullWidth(btnLog));
+
         addSection(ll, "平板分屏模式");
         LinearLayout splitRow = new LinearLayout(this);
         splitRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -586,6 +607,45 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 弹出运行日志：可滚动查看最近 500 行、复制全部或清空。 */
+    private void showLogDialog() {
+        final String content = SwipeLog.readTail(this, 500);
+        TextView tv = new TextView(this);
+        tv.setText(content.isEmpty() ? "暂无日志" : content);
+        tv.setTextSize(11f);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextIsSelectable(true);
+        tv.setPadding(dp(12), dp(8), dp(12), dp(8));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(tv, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("运行日志（最近 500 行）")
+                .setView(sv)
+                .setPositiveButton("关闭", null)
+                .setNeutralButton("复制全部", (d, w) -> {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("SwipeTool 日志", content));
+                        Toast.makeText(this, "日志已复制到剪贴板", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .setNegativeButton("清空日志", (d, w) -> {
+                    SwipeLog.clear(this);
+                    Toast.makeText(this, "日志已清空", Toast.LENGTH_SHORT).show();
+                })
+                .create();
+        dialog.show();
+        Window win = dialog.getWindow();
+        if (win != null) {
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            int width = (int) (dm.widthPixels * 0.92f);
+            int height = Math.min(dp(480), (int) (dm.heightPixels * 0.8f));
+            win.setLayout(width, height);
+        }
+        sv.post(() -> sv.fullScroll(View.FOCUS_DOWN));
+    }
+
     /** 手动开启悬浮球：需要 overlay 权限，缺失时引导去设置。 */
     private void toggleFloating() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
@@ -602,16 +662,18 @@ public class MainActivity extends Activity {
         Toast.makeText(this, "悬浮球已开启：使用已保存的参数，点它开始/停止", Toast.LENGTH_LONG).show();
     }
 
-    /** 点「开始」时静默拉起悬浮球：已运行则跳过；缺 overlay 权限只提示不拦截。 */
+    /** 点「开始」时静默拉起悬浮球：已运行则跳过；没有悬浮窗权限也拉起前台服务（仅通知栏控制，保活进程）。 */
     private void ensureFloatingForStart() {
         if (FloatingService.isRunning()) return;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "未授予悬浮窗权限：切到目标应用后可回 App 或用通知栏停止",
-                    Toast.LENGTH_LONG).show();
-            return;
-        }
+        boolean canOverlay = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                || Settings.canDrawOverlays(this);
         requestNotificationPermissionIfNeeded();
         startFloatingService();
+        if (!canOverlay) {
+            SwipeLog.w(TAG, "未授予悬浮窗权限：不显示悬浮球，以前台通知提供开始 / 停止");
+            Toast.makeText(this, "未授予悬浮窗权限：已通过通知栏提供开始 / 停止（授予悬浮窗权限后可显示悬浮球）",
+                    Toast.LENGTH_LONG).show();
+        }
     }
 
     private void requestNotificationPermissionIfNeeded() {

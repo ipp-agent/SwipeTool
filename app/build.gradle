@@ -10,8 +10,8 @@ android {
         applicationId "com.example.walkandlook"
         minSdk 24
         targetSdk 34
-        versionCode 18
-        versionName "1.10.1"
+        versionCode 19
+        versionName "1.10.2"
     }
 
     signingConfigs {

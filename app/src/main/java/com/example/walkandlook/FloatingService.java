@@ -15,6 +15,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -36,6 +37,7 @@ import android.widget.Toast;
  */
 public class FloatingService extends Service {
 
+    private static final String TAG = "FloatingService";
     private static FloatingService sInstance;
 
     public static final String ACTION_START = "com.example.walkandlook.FLOAT_START";
@@ -65,23 +67,29 @@ public class FloatingService extends Service {
     private final Runnable mSyncRunnable = new Runnable() {
         @Override
         public void run() {
-            boolean running = SwipeAccessibilityService.isRunning();
-            if (running != mRunning) {
-                mRunning = running;
-                mLastNotifiedDone = -1;
-                updateBallLook();
-                updateNotification();
-            }
-            updateBadge();
-            // 运行中完成的次数变化时，同步刷新通知文案
-            if (mRunning) {
-                int done = SwipeAccessibilityService.getDoneCount();
-                if (done != mLastNotifiedDone) {
-                    mLastNotifiedDone = done;
+            try {
+                boolean running = SwipeAccessibilityService.isRunning();
+                if (running != mRunning) {
+                    mRunning = running;
+                    mLastNotifiedDone = -1;
+                    SwipeLog.i(TAG, "同步滑动状态: " + (running ? "运行中" : "已停止"));
+                    updateBallLook();
                     updateNotification();
                 }
+                updateBadge();
+                // 运行中完成的次数变化时，同步刷新通知文案
+                if (mRunning) {
+                    int done = SwipeAccessibilityService.getDoneCount();
+                    if (done != mLastNotifiedDone) {
+                        mLastNotifiedDone = done;
+                        updateNotification();
+                    }
+                }
+            } catch (Throwable t) {
+                SwipeLog.e(TAG, "同步悬浮球状态异常", t);
+            } finally {
+                mUiHandler.postDelayed(this, 500L);
             }
-            mUiHandler.postDelayed(this, 500L);
         }
     };
 
@@ -110,7 +118,9 @@ public class FloatingService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        SwipeLog.install(this);
         sInstance = this;
+        SwipeLog.i(TAG, "悬浮球服务 onCreate");
     }
 
     @Override
@@ -121,8 +131,10 @@ public class FloatingService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
+        SwipeLog.i(TAG, "onStartCommand action=" + action);
 
         if (ACTION_STOP.equals(action)) {
+            SwipeLog.i(TAG, "通知栏点「退出」：关闭整个应用");
             sRunning = false;
             stopSwipe();
             removeBall();
@@ -133,7 +145,10 @@ public class FloatingService extends Service {
             return START_NOT_STICKY;
         }
 
-        ensureForeground();
+        if (!ensureForeground()) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (mBall == null) {
             showBall();
         }
@@ -147,6 +162,7 @@ public class FloatingService extends Service {
 
     @Override
     public void onDestroy() {
+        SwipeLog.i(TAG, "悬浮球服务 onDestroy");
         if (sInstance == this) sInstance = null;
         sRunning = false;
         stopUiSync();
@@ -160,7 +176,12 @@ public class FloatingService extends Service {
     private void showBall() {
         mWindowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         if (mWindowManager == null) {
-            stopSelf();
+            SwipeLog.w(TAG, "WindowManager 不可用：不显示悬浮球，仅通知栏控制");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            // 没有悬浮窗权限时不显示球，但保留前台服务与通知栏控制（进程进入前台，降低后台被杀概率）
+            SwipeLog.i(TAG, "未授予悬浮窗权限：不显示悬浮球，仅通知栏控制");
             return;
         }
 
@@ -215,11 +236,14 @@ public class FloatingService extends Service {
 
         try {
             mWindowManager.addView(mBall, mParams);
+            SwipeLog.i(TAG, "悬浮球已显示");
         } catch (Throwable t) {
+            SwipeLog.e(TAG, "悬浮球添加失败，降级为仅通知栏控制", t);
             Toast.makeText(this, "悬浮球添加失败，请检查「显示在其他应用上层」权限",
                     Toast.LENGTH_LONG).show();
             mBall = null;
-            stopSelf();
+            mBadge = null;
+            mParams = null;
         }
     }
 
@@ -403,9 +427,11 @@ public class FloatingService extends Service {
     private void startSwipe() {
         SwipeConfig c = SwipeConfigStore.load(this);
         if (!SwipeAccessibilityService.isConnected()) {
+            SwipeLog.w(TAG, "悬浮球开始滑动失败：无障碍服务未连接");
             Toast.makeText(this, "无障碍服务未连接，请先开启无障碍权限", Toast.LENGTH_LONG).show();
             return;
         }
+        SwipeLog.i(TAG, "悬浮球触发开始滑动");
         SwipeAccessibilityService.start(c);
         mRunning = true;
         updateBallLook();
@@ -413,6 +439,7 @@ public class FloatingService extends Service {
     }
 
     private void stopSwipe() {
+        SwipeLog.i(TAG, "悬浮球触发停止滑动");
         SwipeAccessibilityService.stop();
         mRunning = false;
         updateBallLook();
@@ -421,7 +448,8 @@ public class FloatingService extends Service {
 
     // ---------- 前台通知 ----------
 
-    private void ensureForeground() {
+    /** 启动前台通知；失败时记录日志并返回 false，避免异常拖垮整个进程（无障碍服务也会随之断掉）。 */
+    private boolean ensureForeground() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm != null) {
@@ -430,18 +458,27 @@ public class FloatingService extends Service {
                 nm.createNotificationChannel(ch);
             }
         }
-        Notification n = buildNotification();
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else {
-            startForeground(NOTIF_ID, n);
+        try {
+            Notification n = buildNotification();
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(NOTIF_ID, n);
+            }
+            return true;
+        } catch (Throwable t) {
+            SwipeLog.e(TAG, "startForeground 失败，前台服务无法启动", t);
+            return false;
         }
     }
 
     private void updateNotification() {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (nm != null) {
+        if (nm == null) return;
+        try {
             nm.notify(NOTIF_ID, buildNotification());
+        } catch (Throwable t) {
+            SwipeLog.w(TAG, "更新通知失败: " + t);
         }
     }
 
