@@ -162,10 +162,12 @@ final class SwipeTrajectory {
             float p0y = py[i == 0 ? 0 : i - 1];
             float p3x = px[i + 2 > segments ? segments : i + 2];
             float p3y = py[i + 2 > segments ? segments : i + 2];
-            float c1x = px[i] + (px[i + 1] - p0x) / 6f;
-            float c1y = py[i] + (py[i + 1] - p0y) / 6f;
-            float c2x = px[i + 1] - (p3x - px[i]) / 6f;
-            float c2y = py[i + 1] - (p3y - py[i]) / 6f;
+            // 贝塞尔控制点也要钳制在区域内：computeBounds 会把控制点算进去，
+            // 控制点越出屏幕左/上边界会让 StrokeDescription 抛 "Path bounds must not be negative"
+            float c1x = clamp(px[i] + (px[i + 1] - p0x) / 6f, minX, maxX);
+            float c1y = clamp(py[i] + (py[i + 1] - p0y) / 6f, minY, maxY);
+            float c2x = clamp(px[i + 1] - (p3x - px[i]) / 6f, minX, maxX);
+            float c2y = clamp(py[i + 1] - (p3y - py[i]) / 6f, minY, maxY);
             path.cubicTo(c1x, c1y, c2x, c2y, px[i + 1], py[i + 1]);
         }
         return path;

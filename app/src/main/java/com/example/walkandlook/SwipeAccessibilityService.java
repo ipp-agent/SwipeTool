@@ -526,39 +526,45 @@ public class SwipeAccessibilityService extends AccessibilityService {
             duration = MAX_GESTURE_DURATION_MS;
         }
 
-        GestureDescription.Builder builder = new GestureDescription.Builder();
-        long span;
-        if (c.splitMode && !c.useRecorded) {
-            // 平板分屏模式：同一个手势里给每个半区各加一笔 stroke，两根手指完全同步
-            Region[] regions = splitRegions(dm);
-            for (Region r : regions) {
-                SwipeTrajectory t = SwipeTrajectory.generateInRegion(
-                        c, r.w, r.h, r.x, r.y, dm.density, random);
-                builder.addStroke(new GestureDescription.StrokeDescription(
-                        t.buildPath(random, false), 0, duration));
-                if (c.roundTrip) {
+        try {
+            GestureDescription.Builder builder = new GestureDescription.Builder();
+            long span;
+            if (c.splitMode && !c.useRecorded) {
+                // 平板分屏模式：同一个手势里给每个半区各加一笔 stroke，两根手指完全同步
+                Region[] regions = splitRegions(dm);
+                for (Region r : regions) {
+                    SwipeTrajectory t = SwipeTrajectory.generateInRegion(
+                            c, r.w, r.h, r.x, r.y, dm.density, random);
                     builder.addStroke(new GestureDescription.StrokeDescription(
-                            t.buildPath(random, true), duration + pause, duration));
+                            t.buildPath(random, false), 0, duration));
+                    if (c.roundTrip) {
+                        builder.addStroke(new GestureDescription.StrokeDescription(
+                                t.buildPath(random, true), duration + pause, duration));
+                    }
+                }
+                span = c.roundTrip ? duration * 2L + pause : duration;
+            } else {
+                SwipeTrajectory trajectory = SwipeTrajectory.generate(
+                        c, dm.widthPixels, dm.heightPixels, dm.density, random);
+                builder.addStroke(new GestureDescription.StrokeDescription(
+                        trajectory.buildPath(random, false), 0, duration));
+                if (c.roundTrip) {
+                    // 去程 + 回程，回程在去程结束后再开始
+                    builder.addStroke(new GestureDescription.StrokeDescription(
+                            trajectory.buildPath(random, true), duration + pause, duration));
+                    span = duration * 2L + pause;
+                } else {
+                    span = duration;
                 }
             }
-            span = c.roundTrip ? duration * 2L + pause : duration;
-        } else {
-            SwipeTrajectory trajectory = SwipeTrajectory.generate(
-                    c, dm.widthPixels, dm.heightPixels, dm.density, random);
-            builder.addStroke(new GestureDescription.StrokeDescription(
-                    trajectory.buildPath(random, false), 0, duration));
-            if (c.roundTrip) {
-                // 去程 + 回程，回程在去程结束后再开始
-                builder.addStroke(new GestureDescription.StrokeDescription(
-                        trajectory.buildPath(random, true), duration + pause, duration));
-                span = duration * 2L + pause;
-            } else {
-                span = duration;
-            }
+            List<Batch> result = new ArrayList<>(1);
+            result.add(new Batch(builder.build(), 0L, span));
+            return result;
+        } catch (Throwable t) {
+            // 轨迹生成失败时按本轮失败处理并重试（下次会重新随机），不再拖垮整次运行
+            SwipeLog.w(TAG, "生成参数手势失败，本轮稍后重试: " + t);
+            return null;
         }
-        List<Batch> result = new ArrayList<>(1);
-        result.add(new Batch(builder.build(), 0L, span));
-        return result;
     }
 
     /** 按屏幕方向切出两个半区：横屏左右、竖屏上下。用浮点切分，兼容奇数分辨率。 */

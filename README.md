@@ -4,7 +4,7 @@
 
 ![Build APK](https://github.com/ipp-agent/SwipeTool/actions/workflows/build.yml/badge.svg)
 ![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84)
-![Version](https://img.shields.io/badge/version-1.10.2-blue)
+![Version](https://img.shields.io/badge/version-1.10.3-blue)
 
 > 适用场景：长页面自动滚动、阅读翻页、演示 / 手势测试等中性自动化辅助。
 > 请勿用于绕过平台风控、刷量或任何违反第三方服务条款的用途（见文末免责声明）。
