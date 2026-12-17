@@ -73,6 +73,8 @@ public class SwipeAccessibilityService extends AccessibilityService {
     /** 每次派发手势递增；回调 / 看门狗只认最新一次派发，停止或重试之后迟到的回调直接丢弃。 */
     private int mDispatchSeq = 0;
     private Runnable mWatchdogRunnable;
+    /** 主界面延迟启动任务；由本服务统一调度，确保通知栏停止也能取消。 */
+    private Runnable mPendingStartRunnable;
 
     /** 一批手势：对应一次 dispatchGesture。 */
     private static final class Batch {
@@ -194,6 +196,11 @@ public class SwipeAccessibilityService extends AccessibilityService {
         return sInstance != null && sInstance.mRunning;
     }
 
+    /** 是否有主界面发起、仍在倒计时中的启动任务。 */
+    public static boolean isStartPending() {
+        return sInstance != null && sInstance.mPendingStartRunnable != null;
+    }
+
     /** 已完成的滑动次数。 */
     public static int getDoneCount() {
         return sInstance == null ? 0 : sInstance.mDoneCount;
@@ -222,12 +229,53 @@ public class SwipeAccessibilityService extends AccessibilityService {
         sInstance.startInternal(config);
     }
 
-    /** 停止滑动。 */
+    /** 按配置中的 startDelaySec 延迟启动；重复调用会取消上一项待启动任务。 */
+    public static void startDelayed(SwipeConfig config) {
+        if (sInstance == null) {
+            SwipeLog.w(TAG, "startDelayed 被调用但无障碍服务未连接");
+            return;
+        }
+        sInstance.startDelayedInternal(config);
+    }
+
+    /** 停止滑动，同时取消尚未到期的延迟启动。 */
     public static void stop() {
         if (sInstance != null) sInstance.stopInternal("手动停止");
     }
 
+    private void startDelayedInternal(final SwipeConfig config) {
+        if (config == null) {
+            SwipeLog.w(TAG, "忽略空配置");
+            return;
+        }
+        stopInternal("重新开始");
+        if (config.startDelaySec <= 0) {
+            startInternal(config);
+            return;
+        }
+        mPendingStartRunnable = new Runnable() {
+            @Override
+            public void run() {
+                mPendingStartRunnable = null;
+                startInternal(config);
+            }
+        };
+        SwipeLog.i(TAG, "已安排延迟启动: " + config.startDelaySec + "s");
+        mHandler.postDelayed(mPendingStartRunnable, config.startDelaySec * 1000L);
+    }
+
+    private void cancelPendingStart() {
+        if (mPendingStartRunnable != null) {
+            mHandler.removeCallbacks(mPendingStartRunnable);
+            mPendingStartRunnable = null;
+        }
+    }
+
     private void startInternal(SwipeConfig config) {
+        if (config == null) {
+            SwipeLog.w(TAG, "忽略空配置");
+            return;
+        }
         stopInternal("重新开始");
         sServiceIssue = "";
         mConfig = config;
@@ -240,17 +288,22 @@ public class SwipeAccessibilityService extends AccessibilityService {
             try {
                 long t0 = SystemClock.uptimeMillis();
                 RecordedSequence seq = RecordedSwipeStore.find(this, config.recordedId);
-                if (seq != null && !seq.strokes.isEmpty()) {
+                if (seq != null && hasPlayableStroke(seq)) {
                     mRecordedSeq = seq;
                     SwipeLog.i(TAG, "已加载录制序列「" + seq.name + "」笔数=" + seq.strokes.size()
                             + " 序列时长=" + seq.totalDurationMs() + "ms 读取耗时="
                             + (SystemClock.uptimeMillis() - t0) + "ms");
                 } else {
-                    SwipeLog.w(TAG, "录制序列不存在或为空 id=" + config.recordedId + "，本次回退为参数滑动");
+                    // 用户明确选择录制回放时绝不静默改成另一组参数手势。
+                    sServiceIssue = "录制序列不存在或没有有效轨迹，请重新选择";
+                    SwipeLog.w(TAG, "录制序列不可用 id=" + config.recordedId + "，本次不启动");
+                    return;
                 }
             } catch (Throwable t) {
-                SwipeLog.e(TAG, "读取录制序列失败，本次回退为参数滑动", t);
+                sServiceIssue = "读取录制序列失败，请重新选择";
+                SwipeLog.e(TAG, "读取录制序列失败，本次不启动", t);
                 mRecordedSeq = null;
+                return;
             }
         }
         mRunning = true;
@@ -267,8 +320,17 @@ public class SwipeAccessibilityService extends AccessibilityService {
         scheduleStep(0L);
     }
 
+    private static boolean hasPlayableStroke(RecordedSequence seq) {
+        for (RecordedSequence.Stroke stroke : seq.strokes) {
+            if (stroke.points.size() >= 2) return true;
+        }
+        return false;
+    }
+
     private void stopInternal(String reason) {
         boolean wasRunning = mRunning;
+        boolean hadPendingStart = mPendingStartRunnable != null;
+        cancelPendingStart();
         int done = mDoneCount;
         long elapsed = mStartTime > 0L ? SystemClock.elapsedRealtime() - mStartTime : 0L;
         SwipeConfig cfg = mConfig;
@@ -283,6 +345,9 @@ public class SwipeAccessibilityService extends AccessibilityService {
             String target = cfg.loops > 0 ? String.valueOf(cfg.loops * mRegionCount) : "∞";
             SwipeLog.i(TAG, "停止运行: 原因=" + reason + " 已完成=" + done + "/" + target
                     + " 用时=" + elapsed + "ms");
+        }
+        if (hadPendingStart) {
+            SwipeLog.i(TAG, "已取消延迟启动: 原因=" + reason);
         }
         FloatingService.setGestureInProgress(false);
     }
@@ -495,10 +560,9 @@ public class SwipeAccessibilityService extends AccessibilityService {
 
     /** 生成一个周期内的手势批次：录制序列优先，否则按参数生成。 */
     private List<Batch> buildBatches(SwipeConfig c) {
-        if (c.useRecorded && mRecordedSeq != null && !mRecordedSeq.strokes.isEmpty()) {
-            List<Batch> batches = buildRecordedBatches(mRecordedSeq);
-            if (!batches.isEmpty()) return batches;
-            SwipeLog.w(TAG, "录制序列没有可回放的笔画，回退参数滑动");
+        if (c.useRecorded) {
+            return mRecordedSeq == null
+                    ? Collections.emptyList() : buildRecordedBatches(mRecordedSeq);
         }
         return buildParamBatches(c);
     }

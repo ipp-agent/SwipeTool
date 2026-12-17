@@ -64,7 +64,6 @@ public class MainActivity extends Activity {
     /** 正在批量回填界面时，抑制开关监听里的提示。 */
     private boolean mApplyingConfig = false;
 
-    private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final Handler mStatusHandler = new Handler(Looper.getMainLooper());
     private final Runnable mStatusTicker = new Runnable() {
         @Override
@@ -716,6 +715,7 @@ public class MainActivity extends Activity {
         boolean perm = isAccessibilityEnabled();
         boolean connected = SwipeAccessibilityService.isConnected();
         boolean running = SwipeAccessibilityService.isRunning();
+        boolean startPending = SwipeAccessibilityService.isStartPending();
         String serviceIssue = SwipeAccessibilityService.getServiceIssue();
         if (!perm) {
             status = "状态：✗ 无障碍权限未开启";
@@ -727,8 +727,10 @@ public class MainActivity extends Activity {
                     : "状态：无障碍服务已断开 · " + serviceIssue;
             canStart = false;
             canStop = false;
-        } else if (running) {
-            status = "状态：● 正在滑动，已完成 " + SwipeAccessibilityService.getDoneCount() + " 次"
+        } else if (running || startPending) {
+            status = startPending
+                    ? "状态：等待延迟启动，点「停止」可取消"
+                    : "状态：● 正在滑动，已完成 " + SwipeAccessibilityService.getDoneCount() + " 次"
                     + (serviceIssue.isEmpty() ? "" : " · " + serviceIssue);
             canStart = false;
             canStop = true;
@@ -851,10 +853,8 @@ public class MainActivity extends Activity {
         c.intervalRandom = false;
         c.maxDurationSec = 0L;
         ensureFloatingForStart();
-        runWithDelay(c.startDelaySec, () -> {
-            SwipeAccessibilityService.start(c);
-            Toast.makeText(this, "正在试放 1 次：" + seq.name, Toast.LENGTH_SHORT).show();
-        }, "试放");
+        startWithConfiguredDelay(c);
+        Toast.makeText(this, "正在试放 1 次：" + seq.name, Toast.LENGTH_SHORT).show();
     }
 
     @Override
@@ -1012,11 +1012,8 @@ public class MainActivity extends Activity {
                 return;
             }
             ensureFloatingForStart();
-            runWithDelay(c.startDelaySec, () -> {
-                SwipeAccessibilityService.start(c);
-                Toast.makeText(this, "开始回放录制序列", Toast.LENGTH_SHORT).show();
-                refreshStatus();
-            }, "开始");
+            startWithConfiguredDelay(c);
+            Toast.makeText(this, "开始回放录制序列", Toast.LENGTH_SHORT).show();
             refreshStatus();
             return;
         }
@@ -1027,23 +1024,18 @@ public class MainActivity extends Activity {
         }
         // 自动拉起悬浮球，方便切到目标应用后停止
         ensureFloatingForStart();
-        runWithDelay(c.startDelaySec, () -> {
-            SwipeAccessibilityService.start(c);
-            Toast.makeText(this, "开始滑动", Toast.LENGTH_SHORT).show();
-            refreshStatus();
-        }, "开始");
+        startWithConfiguredDelay(c);
+        Toast.makeText(this, "开始滑动", Toast.LENGTH_SHORT).show();
         refreshStatus();
     }
 
-    /** 按启动延迟执行：延迟 > 0 时先提示，再 postDelayed；悬浮球不走这里（不延迟）。 */
-    private void runWithDelay(int delaySec, Runnable action, String label) {
-        if (delaySec <= 0) {
-            action.run();
-            return;
+    /** 延迟任务由无障碍服务持有，停止、重新开始或服务解绑时都能统一取消。 */
+    private void startWithConfiguredDelay(SwipeConfig c) {
+        if (c.startDelaySec > 0) {
+            Toast.makeText(this, c.startDelaySec + " 秒后开始，请切到目标应用；点「停止」可取消",
+                    Toast.LENGTH_LONG).show();
         }
-        Toast.makeText(this, delaySec + " 秒后" + label + "，请切到目标应用",
-                Toast.LENGTH_LONG).show();
-        mHandler.postDelayed(action, delaySec * 1000L);
+        SwipeAccessibilityService.startDelayed(c);
     }
 
     /** 收起输入法并清除焦点，避免切回 App 时键盘自动弹出。 */
@@ -1057,8 +1049,12 @@ public class MainActivity extends Activity {
     }
 
     private float parseFloat(EditText et, float def) {
-        try { return Float.parseFloat(et.getText().toString().trim()); }
-        catch (Exception e) { return def; }
+        try {
+            float value = Float.parseFloat(et.getText().toString().trim());
+            return Float.isFinite(value) ? value : def;
+        } catch (Exception e) {
+            return def;
+        }
     }
 
     private long parseLong(EditText et, long def) {

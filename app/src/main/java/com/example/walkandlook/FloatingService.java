@@ -68,7 +68,8 @@ public class FloatingService extends Service {
         @Override
         public void run() {
             try {
-                boolean running = SwipeAccessibilityService.isRunning();
+                boolean running = SwipeAccessibilityService.isRunning()
+                        || SwipeAccessibilityService.isStartPending();
                 if (running != mRunning) {
                     mRunning = running;
                     mLastNotifiedDone = -1;
@@ -266,7 +267,7 @@ public class FloatingService extends Service {
     /** 刷新悬浮球底部角标：有限循环显示「剩余次数」，无限循环显示「已完成次数」。 */
     private void updateBadge() {
         if (mBadge == null) return;
-        if (!mRunning) {
+        if (!mRunning || SwipeAccessibilityService.isStartPending()) {
             mBadge.setVisibility(View.GONE);
             return;
         }
@@ -417,7 +418,8 @@ public class FloatingService extends Service {
     // ---------- 启停 ----------
 
     private void toggle() {
-        if (mRunning) {
+        if (mRunning || SwipeAccessibilityService.isRunning()
+                || SwipeAccessibilityService.isStartPending()) {
             stopSwipe();
         } else {
             startSwipe();
@@ -433,7 +435,7 @@ public class FloatingService extends Service {
         }
         SwipeLog.i(TAG, "悬浮球触发开始滑动");
         SwipeAccessibilityService.start(c);
-        mRunning = true;
+        mRunning = SwipeAccessibilityService.isRunning();
         updateBallLook();
         updateNotification();
     }
@@ -501,7 +503,9 @@ public class FloatingService extends Service {
                 : new Notification.Builder(this);
 
         String text;
-        if (mRunning) {
+        if (SwipeAccessibilityService.isStartPending()) {
+            text = "等待延迟启动 · 点「停止」可取消";
+        } else if (mRunning) {
             int done = SwipeAccessibilityService.getDoneCount();
             int remaining = SwipeAccessibilityService.getRemainingCount();
             text = remaining >= 0

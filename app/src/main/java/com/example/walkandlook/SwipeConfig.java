@@ -124,11 +124,13 @@ public class SwipeConfig {
      */
     public static long resolveInterval(SwipeConfig c) {
         long base;
-        if (c.intervalRandom && c.intervalMaxMs > c.intervalMinMs) {
-            base = c.intervalMinMs
-                    + (long) (Math.random() * (double) (c.intervalMaxMs - c.intervalMinMs));
+        if (c.intervalRandom) {
+            long lo = Math.max(0L, Math.min(c.intervalMinMs, c.intervalMaxMs));
+            long hi = Math.max(lo, Math.max(c.intervalMinMs, c.intervalMaxMs));
+            // 上下限相等时仍使用该固定随机区间，不能错误退回 intervalMs。
+            base = hi == lo ? lo : lo + (long) (Math.random() * (double) (hi - lo));
         } else {
-            base = c.intervalMs;
+            base = Math.max(0L, c.intervalMs);
         }
         float jj = Math.max(0f, Math.min(1f, c.jitterPercent / 100f));
         if (jj > 0f) {
